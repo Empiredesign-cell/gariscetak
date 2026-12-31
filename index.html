@@ -931,7 +931,7 @@
     <!-- Simulasi Buku 3D + Download Video -->
     <section class="panel sim-panel" id="simPanel">
       <h2 class="panel-right-title">Simulasi Buku 3D</h2>
-      <p class="sim-desc">Hasil buku jadi dari PDF yang sama di atas, mulai dari cover depan dalam keadaan tertutup, dengan jilid sesuai finishing yang dipilih. Mode pisah: bahan cover beda dengan isi, jadi bagian dalam cover depan dan belakang tampil kosong seperti buku asli. Tarik sudut halaman atau pakai tombol untuk membuka-buka, lalu download videonya kalau mau dibagikan.</p>
+      <p class="sim-desc">Hasil buku jadi dari PDF yang sama di atas, mulai dari cover depan dalam keadaan tertutup, dengan jilid sesuai finishing yang dipilih. Mode pisah: bahan cover beda dengan isi, jadi bagian dalam cover depan dan belakang tampil kosong seperti buku asli. Bahan cover otomatis keras/kaku saat dibuka-tutup, halaman isi lemas melengkung seperti kertas biasa. Tarik sudut halaman atau pakai tombol untuk membuka-buka, lalu download videonya kalau mau dibagikan.</p>
       <div id="panggungSim"><div class="sim-placeholder" id="simPlaceholder">Unggah PDF dulu, simulasi bukunya muncul di sini.</div></div>
       <div class="sim-bar">
         <button class="sim-btn" type="button" id="prevSim" disabled>Sebelumnya</button>
@@ -994,7 +994,7 @@
     };
 
     const sim = {
-      book: null, generation: 0, total: 0, finishing: "staples", cache: null, labels: [],
+      book: null, generation: 0, total: 0, finishing: "staples", cache: null, labels: [], pisah: true,
       recording: false, cancelRecording: false,
       stage: $("panggungSim"), prev: $("prevSim"), next: $("nextSim"),
       pageInfo: $("halSim"), status: $("statusSim"), videoButton: $("downloadVideoSim")
@@ -2351,7 +2351,9 @@
       if (!sim.book || !sim.total) return;
       const no = sim.book.getCurrentPageIndex();
       const portrait = sim.book.getOrientation() === "portrait";
-      const label = i => sim.labels[i] || `Halaman ${i + 1}`;
+      const label = i => sim.pisah
+        ? `${sim.labels[i] || `Halaman ${i + 1}`} (${halamanCoverSim(i) ? "bahan cover, keras" : "kertas isi, lemas"})`
+        : (sim.labels[i] || `Halaman ${i + 1}`);
       sim.pageInfo.textContent =
         no === 0 ? `${label(0)} • 1/${sim.total}` :
         no === sim.total - 1 ? `${label(no)} • ${sim.total}/${sim.total}` :
@@ -2519,6 +2521,135 @@
         ? sim.total - 1 : jepitSim(no + arah * 2, 0, sim.total - 1);
     }
 
+    /* Bahan halaman: lembar cover (cover depan + dalam covernya, dalam
+       cover belakang + cover belakang) bahannya lebih tebal/keras, jadi
+       berputar kaku di punggung seperti papan tipis. Halaman isi kertas
+       biasa: lemas melengkung (gambar bawaan library). Library page-flip
+       mode canvas mengabaikan density "hard", jadi lembar cover digambar
+       sendiri di gambarCoverKerasSim(). */
+    function halamanCoverSim(i) {
+      // Hanya mode pisah yang bahannya beda. Mode gabungan satu bahan,
+      // jadi semua halaman lemas seperti kertas biasa.
+      return sim.pisah && (i === 0 || i === 1 || i === sim.total - 2 || i === sim.total - 1);
+    }
+
+    // Apakah flip berikutnya dari posisi sekarang adalah lembar cover?
+    function flipCoverSim(arah) {
+      if (!sim.book || !sim.total) return false;
+      const no = sim.book.getCurrentPageIndex();
+      const portrait = sim.book.getOrientation() === "portrait";
+      if (arah > 0) return no === 0 || no === (portrait ? sim.total - 2 : sim.total - 3);
+      return no === 1 || no === sim.total - 1;
+    }
+
+    // Cover lebih berat: flip-nya sedikit lebih lambat, isi lebih ringan/cepat.
+    function aturKecepatanFlipSim(arah) {
+      try { sim.book.getSettings().flippingTime = flipCoverSim(arah) ? 1100 : 800; } catch (e) {}
+    }
+
+    /* Gambar satu frame saat lembar cover sedang dibalik: lembar kaku
+       berputar di punggung (lebar terlihat = pageWidth * |cos sudut|),
+       tepi luar lurus + garis tebal bahan cover, tanpa lengkung kertas.
+       Mengembalikan false kalau yang dibalik bukan lembar cover, supaya
+       frame digambar cara bawaan (isi lemas melengkung). */
+    function gambarCoverKerasSim() {
+      if (!sim.book || !sim.total) return false;
+      const render = sim.book.getRender();
+      const flipping = render.flippingPage;
+      if (!flipping) return false;
+      const pages = sim.book.getPageCollection().getPages();
+      const idx = pages.indexOf(flipping);
+      if (!halamanCoverSim(idx)) return false;
+      const calc = sim.book.getFlipController().getCalculation();
+      if (!calc) return false;
+      const portrait = sim.book.getOrientation() === "portrait";
+      const maju = calc.getDirection() === 0;
+      // Landscape maju: halaman yang dibalik library = sisi belakang lembar.
+      // Selain itu = sisi depan lembar.
+      const depanIdx = !portrait && maju ? idx - 1 : idx;
+      const belakangIdx = depanIdx + 1;
+      if (!(depanIdx === 0 || depanIdx === sim.total - 2)) return false;
+      if (belakangIdx >= sim.total) return false;
+
+      const p = jepitSim(calc.getFlippingProgress() / 100, 0, 1);
+      const phi = (maju ? p : 1 - p) * Math.PI; // 0 = lembar di kanan, PI = di kiri
+      const r = render.getRect();
+      const pw = r.pageWidth, H = r.height, top = r.top;
+      const ctx = render.getContext();
+      render.clear();
+      ctx.save();
+      if (portrait) {
+        ctx.beginPath(); ctx.rect(r.left + pw, top, pw, H); ctx.clip();
+        // Di bawah lembar cover: halaman sesudahnya (isi), atau sebelumnya
+        // kalau cover belakang yang ditutup.
+        const bawah = belakangIdx + 1 < sim.total ? belakangIdx + 1 : depanIdx - 1;
+        if (bawah >= 0 && pages[bawah]) pages[bawah].simpleDraw(1);
+      } else {
+        if (render.leftPage && !halamanCoverSim(pages.indexOf(render.leftPage)))
+          render.leftPage.simpleDraw(0);
+        if (render.rightPage && !halamanCoverSim(pages.indexOf(render.rightPage)))
+          render.rightPage.simpleDraw(1);
+        const bottom = render.bottomPage;
+        if (bottom) {
+          const bi = pages.indexOf(bottom);
+          if (bi < depanIdx) bottom.simpleDraw(0);
+          else if (bi > belakangIdx) bottom.simpleDraw(1);
+        }
+      }
+      try { render.drawBookShadow(); } catch (e) {}
+
+      const spineX = r.left + pw;
+      const cos = Math.cos(phi), sin = Math.sin(phi);
+      const lebar = Math.max(0, pw * Math.abs(cos));
+      const outerX = portrait ? spineX + lebar : spineX + pw * cos;
+      const lx = Math.min(spineX, outerX);
+      const sisiDepan = phi <= Math.PI / 2;
+      const halTampil = pages[sisiDepan ? depanIdx : belakangIdx];
+
+      // Bayangan lembar keras jatuh ke halaman di bawahnya
+      if (sin > 0.02 && lebar > 2) {
+        const arahBayang = outerX >= spineX ? 36 : -36;
+        const g = ctx.createLinearGradient(spineX, 0, outerX + arahBayang, 0);
+        g.addColorStop(0, `rgba(0,0,0,${0.30 * sin})`);
+        g.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = g;
+        ctx.fillRect(Math.min(spineX, outerX + arahBayang), top, lebar + 36, H);
+      }
+
+      // Lembar kaku: gambar utuh dipampatkan mengikuti sudut putar,
+      // semua tepi tetap lurus (tidak melengkung seperti kertas isi).
+      if (lebar > 1 && halTampil && halTampil.image && halTampil.isLoad) {
+        if (portrait && !sisiDepan) {
+          ctx.save();
+          ctx.translate(lx + lebar, top); ctx.scale(-1, 1);
+          ctx.drawImage(halTampil.image, 0, 0, lebar, H);
+          ctx.restore();
+        } else {
+          ctx.drawImage(halTampil.image, lx, top, lebar, H);
+        }
+        const g2 = ctx.createLinearGradient(spineX, 0, outerX, 0);
+        g2.addColorStop(0, `rgba(0,0,0,${0.26 * sin})`);
+        g2.addColorStop(0.55, `rgba(0,0,0,${0.05 * sin})`);
+        g2.addColorStop(1, `rgba(255,255,255,${0.10 * sin})`);
+        ctx.fillStyle = g2;
+        ctx.fillRect(lx, top, lebar, H);
+        ctx.strokeStyle = "rgba(0,0,0,0.35)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(lx + 0.5, top + 0.5, Math.max(0, lebar - 1), H - 1);
+      }
+
+      // Tepi bahan cover yang tebal di sisi luar lembar
+      const tebalTepi = 3 + 4 * sin;
+      const g3 = ctx.createLinearGradient(outerX - tebalTepi / 2, 0, outerX + tebalTepi / 2, 0);
+      g3.addColorStop(0, "#8a7a5f");
+      g3.addColorStop(0.5, "#f1e7d0");
+      g3.addColorStop(1, "#6f6049");
+      ctx.fillStyle = g3;
+      ctx.fillRect(outerX - tebalTepi / 2, top, tebalTepi, H);
+      ctx.restore();
+      return true;
+    }
+
     /* Siapkan geseran + jilid sebelum flip dimulai supaya buku bergerak
        seperti buku asli: membuka cover -> buku bergeser ke tengah spread
        sambil cover terangkat; menutup -> buku bergeser ke tengah cover
@@ -2528,6 +2659,7 @@
       const no = sim.book.getCurrentPageIndex();
       const target = targetFlipSim(arah);
       if (target === no) return;
+      aturKecepatanFlipSim(arah);
       const membuka = no === 0 || no === sim.total - 1;
       const menutup = target === 0 || target === sim.total - 1;
       if (membuka) {
@@ -2581,6 +2713,7 @@
            Mode gabungan = satu bahan/urutan seperti PDF aslinya, halaman 2
            tampil apa adanya tanpa dalam cover kosong tambahan. */
         const pisah = !isCombined();
+        sim.pisah = pisah;
         const buatKosong = (warna, bayangSisi) => {
           const c = document.createElement("canvas");
           c.width = w; c.height = h;
@@ -2648,6 +2781,10 @@
         sim.book.on("flip", () => gambarJilidSim());
         sim.book.on("changeState", stateFlip => {
           if (!sim.book) return;
+          // Klik/tarik langsung di buku: kecepatan mengikuti bahan yang dibalik
+          if (stateFlip === "flipping" || stateFlip === "user_fold" || stateFlip === "fold_corner") {
+            try { aturKecepatanFlipSim(sim.book.getRender().getDirection() === 0 ? 1 : -1); } catch (e) {}
+          }
           const no = sim.book.getCurrentPageIndex();
           if ((stateFlip === "flipping" || stateFlip === "user_fold") &&
               (no === 0 || no === sim.total - 1)) {
@@ -2670,6 +2807,13 @@
           const ctxFlip = render.getContext();
           const cvsFlip = el.querySelector("canvas");
           render.clear = () => ctxFlip.clearRect(0, 0, cvsFlip.width, cvsFlip.height);
+          // Bahan per halaman + gambar lembar cover sebagai lembar keras/kaku;
+          // halaman isi tetap digambar library (lemas melengkung).
+          sim.book.getPageCollection().getPages().forEach((hal, i) => {
+            try { hal.setDensity(halamanCoverSim(i) ? "hard" : "soft"); } catch (e) {}
+          });
+          const gambarFrameAsli = render.drawFrame.bind(render);
+          render.drawFrame = () => { if (!gambarCoverKerasSim()) gambarFrameAsli(); };
           render.update();
         } catch (e) { /* kalau struktur library berubah, simulasi tetap jalan */ }
         gambarJilidSim();
@@ -2684,6 +2828,7 @@
         }[finishing];
         sim.status.textContent = `Buku tertutup, cover depan dulu. Tarik sudut halaman atau pakai tombol untuk membuka. ${catatanJilid} Download Video merekam buku ini dibuka halaman demi halaman.` +
           (pisah ? " Mode pisah: dalam cover depan dan belakang kosong karena bahan cover beda dengan isi." : " Mode gabungan: urutan halaman seperti PDF asli, tanpa dalam cover kosong tambahan.") +
+          (pisah ? " Cover otomatis keras/kaku saat dibuka-tutup, halaman isi lemas melengkung." : " Semua halaman satu bahan, jadi lemas melengkung seperti kertas biasa.") +
           (blank ? ` Ditambah ${blank} blank isi di akhir isi, sebelum dalam cover belakang.` : "") +
           (ui.finish.value ? "" : " Finishing belum dipilih, simulasi sementara staples tengah.");
       } catch (e) {
@@ -2889,9 +3034,10 @@
           const sebelum = sim.book.getCurrentPageIndex();
           if (sebelum >= sim.total - 1) break;
           sim.status.textContent = `Merekam video simulasi… halaman ${sebelum + 1} dari ${sim.total}. Jangan tutup tab ini.`;
+          const tungguFlip = flipCoverSim(1) ? 1550 : 1100; // cover keras lebih lambat
           mulaiFlipSim(1);
           sim.book.flipNext();
-          await tungguSim(1250); // animasi flip 0,9 detik + jeda sebentar
+          await tungguSim(tungguFlip); // animasi flip + jeda sebentar
           if (sim.book.getCurrentPageIndex() === sebelum) break; // sudah mentok
         }
         if (!sim.cancelRecording) await tungguSim(900); // cover belakang tampil dulu
