@@ -604,6 +604,35 @@
     }
     @keyframes spin { to { transform: rotate(360deg); } }
 
+
+    /* SIMULASI BUKU 3D (dari Simulasi Buku - Garis Cetak.html) */
+    .sim-panel { margin-top: 25px; }
+    .sim-desc { font-size: 13px; line-height: 1.6; color: var(--text-muted); text-align: center; margin-bottom: 16px; }
+    #panggungSim {
+      position: relative; max-width: 900px; margin: 0 auto; min-height: 180px;
+      background: #312a26; border-radius: var(--radius-lg); padding: 18px 10px;
+      display: flex; align-items: center; justify-content: center; overflow: hidden;
+    }
+    #panggungSim .sim-placeholder { color: rgba(255,255,255,.55); font-size: 13px; font-weight: 600; text-align: center; padding: 40px 16px; }
+    #panggungSim canvas { box-shadow: none; border-radius: 0; animation: none; background: transparent; }
+    #jilidSim { position: absolute; pointer-events: none; z-index: 50; width: 0; }
+    #jilidSim i { position: absolute; display: block; }
+    #jilidSim .spiral { left: -13px; width: 26px; height: 7px; border-radius: 9px; background: linear-gradient(#eee,#777 55%,#222); box-shadow: 0 2px 2px #0008; }
+    #jilidSim .staples { left: -2px; width: 4px; height: 9%; border-radius: 2px; background: linear-gradient(90deg,#777,#fff,#666); box-shadow: 0 0 2px #000; }
+    #jilidSim .punggung { top: 0; height: 100%; background: linear-gradient(90deg,#111,#8a7d72 45%,#3d332d); box-shadow: 0 0 6px #0009; }
+    #jilidSim .lipatan { top: 0; height: 100%; left: -18px; width: 36px; background: linear-gradient(90deg,#0000,#0006 50%,#0000); }
+    .sim-bar { display: flex; gap: 10px; justify-content: center; align-items: center; flex-wrap: wrap; margin-top: 16px; }
+    .sim-btn {
+      font-family: 'Poppins', sans-serif; font-size: 14px; font-weight: 700; text-transform: uppercase;
+      padding: 12px 20px; border: none; border-radius: var(--radius-md); cursor: pointer;
+      background: #fff; color: #312a26; box-shadow: 0 6px 15px rgba(0,0,0,.2); transition: all .3s ease;
+    }
+    .sim-btn:hover:not(:disabled) { transform: translateY(-3px); filter: brightness(1.05); }
+    .sim-btn:disabled { background: #777; color: #ccc; cursor: not-allowed; box-shadow: none; transform: none; }
+    .sim-btn-video { background: linear-gradient(90deg,#ff9900,#ff6600); color: #fff; }
+    #halSim { font-weight: 700; min-width: 70px; text-align: center; }
+    #statusSim { font-size: 12px; color: var(--text-muted); text-align: center; margin-top: 12px; line-height: 1.6; }
+
     @media (max-width: 900px) {
       .workspace { grid-template-columns: 1fr; }
       .metrics-grid { grid-template-columns: 1fr 1fr; }
@@ -808,10 +837,25 @@
 
       </div>
     </section>
+
+    <!-- Simulasi Buku 3D + Download Video -->
+    <section class="panel sim-panel" id="simPanel">
+      <h2 class="panel-right-title">Simulasi Buku 3D</h2>
+      <p class="sim-desc">Hasil buku jadi dari PDF yang sama di atas. Tarik sudut halaman atau pakai tombol untuk membuka-buka, lalu download videonya kalau mau dibagikan.</p>
+      <div id="panggungSim"><div class="sim-placeholder" id="simPlaceholder">Unggah PDF dulu, simulasi bukunya muncul di sini.</div></div>
+      <div class="sim-bar">
+        <button class="sim-btn" type="button" id="prevSim" disabled>Sebelumnya</button>
+        <span id="halSim">- / -</span>
+        <button class="sim-btn" type="button" id="nextSim" disabled>Berikutnya</button>
+        <button class="sim-btn sim-btn-video" type="button" id="downloadVideoSim" disabled>Download Video Simulasi</button>
+      </div>
+      <p id="statusSim" aria-live="polite">Video direkam langsung dari simulasi 3D ini, halaman dibuka satu per satu dari cover depan sampai cover belakang.</p>
+    </section>
   </main>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/page-flip@2.0.7/dist/js/page-flip.browser.js"></script>
   
   <script>
   (() => {
@@ -857,6 +901,13 @@
       separateDownloads: $("separateDownloads"), combinedDownloads: $("combinedDownloads"),
       downloadCover: $("downloadCover"), downloadContent: $("downloadContent"),
       downloadCombined: $("downloadCombined")
+    };
+
+    const sim = {
+      book: null, generation: 0, total: 0, finishing: "staples",
+      recording: false, cancelRecording: false,
+      stage: $("panggungSim"), prev: $("prevSim"), next: $("nextSim"),
+      pageInfo: $("halSim"), status: $("statusSim"), videoButton: $("downloadVideoSim")
     };
 
     const state = {
@@ -1087,6 +1138,7 @@
     }
 
     function resetAll() {
+      clearSimulation();
       state.file = null;
       state.sourceBytes = null;
       state.sourcePdf = null;
@@ -1154,6 +1206,7 @@
           showStatus(`PDF ${sourceOrientationLabel()} berhasil dianalisis. Orientasi dikunci ke ${sourceOrientationLabel()}.${rotationMessage} Pilih mode hasil lalu buat layout.`, "success");
         }
         updateGenerateButton();
+        buildSimulation();
       } catch (error) {
         console.error(error);
         resetAll();
@@ -2132,6 +2185,7 @@
       }
 
       updateDownloadMode();
+      if (state.sourcePdf) buildSimulation();
     });
 
     ui.outputMode.addEventListener("change", () => {
@@ -2166,6 +2220,277 @@
         updateGenerateButton();
       })
     );
+
+
+    /* ===== Simulasi Buku 3D (page-flip, sama seperti Simulasi Buku - Garis Cetak.html) ===== */
+    function simFinishing() {
+      return { staples: "staples", hotglue: "panas", spiral: "spiral" }[ui.finish.value] || "staples";
+    }
+
+    function clearSimulation() {
+      sim.generation += 1;
+      sim.cancelRecording = true;
+      if (sim.book) { try { sim.book.destroy(); } catch (e) {} sim.book = null; }
+      sim.total = 0;
+      sim.stage.replaceChildren();
+      const ph = document.createElement("div");
+      ph.className = "sim-placeholder";
+      ph.textContent = "Unggah PDF dulu, simulasi bukunya muncul di sini.";
+      sim.stage.appendChild(ph);
+      sim.prev.disabled = true;
+      sim.next.disabled = true;
+      sim.videoButton.disabled = true;
+      sim.pageInfo.textContent = "- / -";
+    }
+
+    function gambarJilidSim() {
+      const lama = document.getElementById("jilidSim");
+      if (lama) lama.remove();
+      const blok = sim.stage.querySelector(".stf__wrapper, .stf__block, canvas");
+      if (!sim.book || !blok) return;
+      const r = sim.book.getBoundsRect();
+      const a = blok.getBoundingClientRect(), b = sim.stage.getBoundingClientRect();
+      const no = sim.book.getCurrentPageIndex();
+      const depan = no === 0, belakang = no === sim.total - 1;
+      const j = document.createElement("div");
+      j.id = "jilidSim";
+      j.style.cssText = `left:${a.left - b.left + r.left + r.pageWidth}px;top:${a.top - b.top + r.top}px;height:${r.height}px`;
+      const tambah = (kelas, css = "") => {
+        const i = document.createElement("i");
+        i.className = kelas; i.style.cssText = css; j.appendChild(i);
+      };
+      if (sim.finishing === "spiral") {
+        const n = Math.floor(r.height / 16);
+        for (let i = 0; i < n; i++) tambah("spiral", `top:${(i + 0.3) * r.height / n}px`);
+      } else if (sim.finishing === "panas") {
+        // tebal punggung hanya ilustrasi, bukan ukuran asli
+        const tebal = Math.min(28, Math.max(8, sim.total * 0.15));
+        if (depan) tambah("punggung", `left:${-tebal}px;width:${tebal}px`);
+        else if (belakang) tambah("punggung", `left:0;width:${tebal}px`);
+        else tambah("lipatan");
+      } else {
+        if (!depan && !belakang) tambah("lipatan");
+        // kawat terlihat di sampul dan di halaman paling tengah
+        if (depan || belakang || Math.abs(no - (sim.total / 2 - 1)) <= (sim.book.getOrientation() === "portrait" ? 1 : 0.5)) {
+          tambah("staples", "top:22%"); tambah("staples", "top:69%");
+        }
+      }
+      sim.stage.appendChild(j);
+    }
+    addEventListener("resize", () => setTimeout(gambarJilidSim, 200));
+
+    async function buildSimulation() {
+      if (!state.sourcePdf || !window.St || !St.PageFlip) {
+        if (!window.St) sim.status.textContent = "Library simulasi 3D gagal dimuat. Pastikan internet aktif lalu muat ulang.";
+        return;
+      }
+      const saya = ++sim.generation;
+      const finishing = simFinishing();
+      try {
+        const pdf = state.sourcePdf;
+        const halaman = [];
+        let w, h;
+        for (let i = 1; i <= pdf.numPages; i++) {
+          if (saya !== sim.generation) return;
+          sim.status.textContent = `Menyiapkan simulasi halaman ${i} dari ${pdf.numPages}…`;
+          const page = await pdf.getPage(i);
+          const skala = 900 / page.getViewport({ scale: 1 }).width;
+          const vp = page.getViewport({ scale: skala });
+          const c = document.createElement("canvas");
+          c.width = vp.width; c.height = vp.height;
+          const ctx = c.getContext("2d", { alpha: false });
+          ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+          await page.render({ canvasContext: ctx, viewport: vp }).promise;
+          if (i === 1) { w = c.width; h = c.height; }
+          halaman.push(c.toDataURL("image/jpeg", 0.88));
+        }
+        if (saya !== sim.generation) return;
+
+        // Halaman kosong: staples kelipatan 4, lainnya kelipatan 2
+        const kelipatan = finishing === "staples" ? 4 : 2;
+        const kosong = document.createElement("canvas");
+        kosong.width = w; kosong.height = h;
+        const k = kosong.getContext("2d");
+        k.fillStyle = "#fff"; k.fillRect(0, 0, w, h);
+        let blank = 0;
+        while (halaman.length % kelipatan) {
+          halaman.splice(halaman.length - 1, 0, kosong.toDataURL("image/jpeg"));
+          blank++;
+        }
+
+        if (sim.book) { try { sim.book.destroy(); } catch (e) {} sim.book = null; }
+        const el = document.createElement("div");
+        sim.stage.replaceChildren(el);
+        sim.book = new St.PageFlip(el, {
+          width: 400, height: Math.round(400 * h / w),
+          size: "stretch", minWidth: 160, maxWidth: 450,
+          minHeight: 100, maxHeight: 1000,
+          showCover: true, usePortrait: true, maxShadowOpacity: 0.4
+        });
+        const info = () => sim.pageInfo.textContent =
+          `${sim.book.getCurrentPageIndex() + 1} / ${halaman.length}`;
+        sim.finishing = finishing; sim.total = halaman.length;
+        sim.book.on("flip", () => { info(); gambarJilidSim(); });
+        sim.book.on("changeOrientation", () => setTimeout(gambarJilidSim, 100));
+        sim.book.on("init", () => setTimeout(gambarJilidSim, 100));
+        sim.book.loadFromImages(halaman);
+        // Overlay jilid digambar setelah canvas flipbook benar-benar terpasang
+        [150, 500, 1000].forEach(ms => setTimeout(() => {
+          if (saya === sim.generation) gambarJilidSim();
+        }, ms));
+        info();
+        sim.prev.disabled = false;
+        sim.next.disabled = false;
+        sim.videoButton.disabled = false;
+        sim.status.textContent = "Tarik sudut halaman atau pakai tombol. Download Video merekam buku ini dibuka halaman demi halaman." +
+          (blank ? ` Ditambah ${blank} halaman kosong.` : "") +
+          (ui.finish.value ? "" : " Finishing belum dipilih, simulasi sementara staples tengah.");
+      } catch (e) {
+        console.error(e);
+        if (saya === sim.generation) sim.status.textContent = "Simulasi tidak bisa dibuat dari PDF ini.";
+      }
+    }
+
+    sim.prev.addEventListener("click", () => sim.book && !sim.recording && sim.book.flipPrev());
+    sim.next.addEventListener("click", () => sim.book && !sim.recording && sim.book.flipNext());
+
+    /* ===== Download video: rekam canvas flip 3D yang sama + jilidnya ===== */
+    const tungguSim = ms => new Promise(r => setTimeout(r, ms));
+
+    function gambarFrameVideo(ctx, lebar, tinggi, skala) {
+      const panggung = sim.stage.getBoundingClientRect();
+      ctx.fillStyle = "#312a26";
+      ctx.fillRect(0, 0, lebar, tinggi);
+      const kanvas = sim.stage.querySelector("canvas");
+      if (kanvas) {
+        const r = kanvas.getBoundingClientRect();
+        ctx.drawImage(kanvas,
+          (r.left - panggung.left) * skala, (r.top - panggung.top) * skala,
+          r.width * skala, r.height * skala);
+      }
+      // Jilid (spiral/staples/punggung/lipatan) digambar ulang persis posisi overlay-nya
+      const jilid = document.getElementById("jilidSim");
+      if (!jilid) return;
+      jilid.querySelectorAll("i").forEach(i => {
+        const r = i.getBoundingClientRect();
+        const x = (r.left - panggung.left) * skala, y = (r.top - panggung.top) * skala;
+        const w = r.width * skala, h = r.height * skala;
+        let grad;
+        if (i.className === "spiral") {
+          grad = ctx.createLinearGradient(0, y, 0, y + h);
+          grad.addColorStop(0, "#eeeeee"); grad.addColorStop(0.55, "#777777"); grad.addColorStop(1, "#222222");
+        } else if (i.className === "staples") {
+          grad = ctx.createLinearGradient(x, 0, x + w, 0);
+          grad.addColorStop(0, "#777777"); grad.addColorStop(0.5, "#ffffff"); grad.addColorStop(1, "#666666");
+        } else if (i.className === "punggung") {
+          grad = ctx.createLinearGradient(x, 0, x + w, 0);
+          grad.addColorStop(0, "#111111"); grad.addColorStop(0.45, "#8a7d72"); grad.addColorStop(1, "#3d332d");
+        } else {
+          grad = ctx.createLinearGradient(x, 0, x + w, 0);
+          grad.addColorStop(0, "rgba(0,0,0,0)"); grad.addColorStop(0.5, "rgba(0,0,0,0.4)"); grad.addColorStop(1, "rgba(0,0,0,0)");
+        }
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(x, y, w, h, Math.min(w, h) / 2);
+        else ctx.rect(x, y, w, h);
+        ctx.fill();
+      });
+    }
+
+    async function downloadVideoSimulasi() {
+      if (sim.recording) { sim.cancelRecording = true; return; }
+      if (!sim.book) return;
+      if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) {
+        sim.status.textContent = "Browser ini belum mendukung rekam video. Coba Chrome/Edge terbaru, atau Safari versi baru.";
+        return;
+      }
+      const mime = [
+        "video/mp4;codecs=avc1.42E01E,mp4a.40.2", "video/mp4",
+        "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"
+      ].find(m => MediaRecorder.isTypeSupported(m));
+      if (!mime) {
+        sim.status.textContent = "Browser ini belum mendukung format video yang bisa direkam. Coba Chrome/Edge terbaru.";
+        return;
+      }
+
+      sim.recording = true;
+      sim.cancelRecording = false;
+      sim.prev.disabled = true;
+      sim.next.disabled = true;
+      sim.videoButton.textContent = "Merekam… klik untuk batal";
+      sim.stage.scrollIntoView({ behavior: "smooth", block: "center" });
+      await tungguSim(450);
+
+      // Mulai dari cover depan
+      if (sim.book.getCurrentPageIndex() !== 0) {
+        sim.book.turnToPage(0);
+        await tungguSim(350);
+      }
+      gambarJilidSim();
+
+      const rect = sim.stage.getBoundingClientRect();
+      const skala = Math.min(2, 1600 / rect.width);
+      const lebar = Math.max(2, Math.round(rect.width * skala / 2) * 2);
+      const tinggi = Math.max(2, Math.round(rect.height * skala / 2) * 2);
+      const kanvas = document.createElement("canvas");
+      kanvas.width = lebar; kanvas.height = tinggi;
+      const ctx = kanvas.getContext("2d", { alpha: false });
+      gambarFrameVideo(ctx, lebar, tinggi, skala);
+
+      const potongan = [];
+      const perekam = new MediaRecorder(kanvas.captureStream(30), {
+        mimeType: mime, videoBitsPerSecond: 8_000_000
+      });
+      perekam.ondataavailable = e => { if (e.data.size) potongan.push(e.data); };
+      const selesai = new Promise(r => perekam.onstop = r);
+      let jalan = true;
+      const putar = () => {
+        if (!jalan) return;
+        gambarFrameVideo(ctx, lebar, tinggi, skala);
+        requestAnimationFrame(putar);
+      };
+      perekam.start(200);
+      requestAnimationFrame(putar);
+
+      try {
+        await tungguSim(800); // cover depan tampil dulu
+        let pengaman = 0;
+        while (!sim.cancelRecording && pengaman++ < sim.total + 5) {
+          const sebelum = sim.book.getCurrentPageIndex();
+          if (sebelum >= sim.total - 1) break;
+          sim.status.textContent = `Merekam video simulasi… halaman ${sebelum + 1} dari ${sim.total}. Jangan tutup tab ini.`;
+          sim.book.flipNext();
+          await tungguSim(1250); // animasi flip 1 detik + jeda sebentar
+          if (sim.book.getCurrentPageIndex() === sebelum) break; // sudah mentok
+        }
+        if (!sim.cancelRecording) await tungguSim(900); // cover belakang tampil dulu
+      } finally {
+        jalan = false;
+        if (perekam.state !== "inactive") perekam.stop();
+        await selesai;
+        sim.recording = false;
+        sim.prev.disabled = false;
+        sim.next.disabled = false;
+        sim.videoButton.textContent = "Download Video Simulasi";
+      }
+
+      if (sim.cancelRecording) {
+        sim.status.textContent = "Rekaman video dibatalkan.";
+        return;
+      }
+      const ekstensi = mime.includes("mp4") ? "mp4" : "webm";
+      const url = URL.createObjectURL(new Blob(potongan, { type: mime }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `simulasi-buku-garis-cetak.${ekstensi}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      sim.status.textContent = `Video simulasi selesai dan diunduh (${ekstensi.toUpperCase()}).` +
+        (ekstensi === "webm" ? " Browser ini merekam WebM; untuk MP4 pakai Chrome/Safari terbaru." : "");
+    }
+    sim.videoButton.addEventListener("click", downloadVideoSimulasi);
 
     applyTheme(localStorage.getItem("cg-book-theme") || "dark");
     syncFinishingRules();
