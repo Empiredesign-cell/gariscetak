@@ -931,7 +931,7 @@
     <!-- Simulasi Buku 3D + Download Video -->
     <section class="panel sim-panel" id="simPanel">
       <h2 class="panel-right-title">Simulasi Buku 3D</h2>
-      <p class="sim-desc">Hasil buku jadi dari PDF yang sama di atas, mulai dari cover depan dalam keadaan tertutup, dengan jilid sesuai finishing yang dipilih. Tarik sudut halaman atau pakai tombol untuk membuka-buka, lalu download videonya kalau mau dibagikan.</p>
+      <p class="sim-desc">Hasil buku jadi dari PDF yang sama di atas, mulai dari cover depan dalam keadaan tertutup, dengan jilid sesuai finishing yang dipilih. Mode pisah: bahan cover beda dengan isi, jadi bagian dalam cover depan dan belakang tampil kosong seperti buku asli. Tarik sudut halaman atau pakai tombol untuk membuka-buka, lalu download videonya kalau mau dibagikan.</p>
       <div id="panggungSim"><div class="sim-placeholder" id="simPlaceholder">Unggah PDF dulu, simulasi bukunya muncul di sini.</div></div>
       <div class="sim-bar">
         <button class="sim-btn" type="button" id="prevSim" disabled>Sebelumnya</button>
@@ -994,7 +994,7 @@
     };
 
     const sim = {
-      book: null, generation: 0, total: 0, finishing: "staples", cache: null,
+      book: null, generation: 0, total: 0, finishing: "staples", cache: null, labels: [],
       recording: false, cancelRecording: false,
       stage: $("panggungSim"), prev: $("prevSim"), next: $("nextSim"),
       pageInfo: $("halSim"), status: $("statusSim"), videoButton: $("downloadVideoSim")
@@ -2286,6 +2286,8 @@
       if (state.meta) {
         showStatus(isCombined() ? "Mode gabungan aktif. Seluruh halaman diperlakukan sebagai satu urutan layout." : "Mode terpisah aktif. Cover dan isi akan dibuat menjadi dua PDF.", "info");
       }
+      // Simulasi ikut mode: mode pisah ada dalam cover kosong, gabungan tidak.
+      if (state.sourcePdf) buildSimulation();
     });
 
     ui.gsm.addEventListener("input", () => {
@@ -2325,6 +2327,7 @@
       if (sim.book) { try { sim.book.destroy(); } catch (e) {} sim.book = null; }
       sim.el = null;
       sim.total = 0;
+      sim.labels = [];
       sim.stage.classList.remove("tertutup-depan", "tertutup-belakang");
       sim.stage.replaceChildren();
       const ph = document.createElement("div");
@@ -2348,11 +2351,12 @@
       if (!sim.book || !sim.total) return;
       const no = sim.book.getCurrentPageIndex();
       const portrait = sim.book.getOrientation() === "portrait";
+      const label = i => sim.labels[i] || `Halaman ${i + 1}`;
       sim.pageInfo.textContent =
-        no === 0 ? `Cover depan • 1/${sim.total}` :
-        no === sim.total - 1 ? `Cover belakang • ${sim.total}/${sim.total}` :
-        portrait ? `Halaman ${no + 1}/${sim.total}` :
-        `Halaman ${no + 1}–${Math.min(no + 2, sim.total)}/${sim.total}`;
+        no === 0 ? `${label(0)} • 1/${sim.total}` :
+        no === sim.total - 1 ? `${label(no)} • ${sim.total}/${sim.total}` :
+        portrait ? `${label(no)} • ${no + 1}/${sim.total}` :
+        `${label(no)} – ${label(Math.min(no + 1, sim.total - 1))} • ${no + 1}–${Math.min(no + 2, sim.total)}/${sim.total}`;
       if (!sim.recording) {
         sim.prev.disabled = no === 0;
         sim.next.disabled = no >= sim.total - 1;
@@ -2569,20 +2573,57 @@
           sim.cache = { pdf, halaman: [...halaman], w, h };
         }
 
-        // Halaman kosong: staples kelipatan 4, lainnya kelipatan 2
+        /* Urutan fisik buku jadi:
+           Mode pisah = bahan cover beda dengan bahan isi, jadi cover adalah
+           lembar sendiri: cover depan -> DALAM cover depan kosong -> isi ->
+           blank isi (kalau perlu) -> DALAM cover belakang kosong -> cover
+           belakang. Membuka cover tidak langsung ketemu isi.
+           Mode gabungan = satu bahan/urutan seperti PDF aslinya, halaman 2
+           tampil apa adanya tanpa dalam cover kosong tambahan. */
+        const pisah = !isCombined();
+        const buatKosong = (warna, bayangSisi) => {
+          const c = document.createElement("canvas");
+          c.width = w; c.height = h;
+          const x = c.getContext("2d");
+          x.fillStyle = warna; x.fillRect(0, 0, w, h);
+          if (bayangSisi) {
+            // Bayangan tipis di sisi punggung biar terasa lembar cover
+            const lebar = Math.max(18, w * 0.07);
+            const g = bayangSisi === "kanan"
+              ? x.createLinearGradient(w - lebar, 0, w, 0)
+              : x.createLinearGradient(0, 0, lebar, 0);
+            g.addColorStop(0, "rgba(60,50,35,0)");
+            g.addColorStop(1, "rgba(60,50,35,0.16)");
+            x.fillStyle = g;
+            x.fillRect(bayangSisi === "kanan" ? w - lebar : 0, 0, lebar, h);
+          }
+          return c.toDataURL("image/jpeg", 0.92);
+        };
+        // Dalam cover sedikit beda warna dari blank isi (bahan cover),
+        // blank isi putih polos seperti kertas isi.
+        const kosongCoverDepan = buatKosong("#f4f1e8", "kanan");
+        const kosongCoverBelakang = buatKosong("#f4f1e8", "kiri");
+        const kosongIsi = buatKosong("#ffffff", null);
+        const sumber = halaman;
+        const urutan = []; // {img, label}
+        const tambahHal = (img, label) => urutan.push({ img, label });
+        tambahHal(sumber[0], "Cover depan");
+        if (pisah) tambahHal(kosongCoverDepan, "Dalam cover depan (kosong)");
+        const isiSumber = sumber.length >= 3 ? sumber.slice(1, -1) : [];
+        isiSumber.forEach((img, i) =>
+          tambahHal(img, pisah ? `Isi ${i + 1}` : `Halaman ${i + 2}`));
+        // Blank isi: staples total kelipatan 4, lainnya kelipatan 2.
+        // Ditaruh di akhir isi, SEBELUM dalam cover belakang.
         const kelipatan = finishing === "staples" ? 4 : 2;
-        const kosong = document.createElement("canvas");
-        kosong.width = w; kosong.height = h;
-        const k = kosong.getContext("2d");
-        k.fillStyle = "#fff"; k.fillRect(0, 0, w, h);
+        const ekor = (pisah ? 1 : 0) + 1; // dalam cover belakang + cover belakang
         let blank = 0;
-        while (halaman.length % kelipatan) {
-          // Kosong disisipkan sebelum cover belakang; PDF 1 halaman = cover
-          // depan + cover belakang kosong, bukan kosong di depan cover.
-          if (halaman.length >= 2) halaman.splice(halaman.length - 1, 0, kosong.toDataURL("image/jpeg"));
-          else halaman.push(kosong.toDataURL("image/jpeg"));
-          blank++;
-        }
+        while ((urutan.length + blank + ekor) % kelipatan) blank++;
+        for (let i = 0; i < blank; i++) tambahHal(kosongIsi, "Blank isi (kosong)");
+        if (pisah) tambahHal(kosongCoverBelakang, "Dalam cover belakang (kosong)");
+        if (sumber.length >= 2) tambahHal(sumber[sumber.length - 1], "Cover belakang");
+        else tambahHal(kosongIsi, "Cover belakang (kosong)");
+        halaman = urutan.map(u => u.img);
+        const labelsSim = urutan.map(u => u.label);
 
         if (sim.book) { try { sim.book.destroy(); } catch (e) {} sim.book = null; }
         const el = document.createElement("div");
@@ -2603,7 +2644,7 @@
           drawShadow: true, maxShadowOpacity: 0.5,
           flippingTime: 900, showPageCorners: true
         });
-        sim.finishing = finishing; sim.total = halaman.length;
+        sim.finishing = finishing; sim.total = halaman.length; sim.labels = labelsSim;
         sim.book.on("flip", () => gambarJilidSim());
         sim.book.on("changeState", stateFlip => {
           if (!sim.book) return;
@@ -2642,7 +2683,8 @@
           staples: "Jilid staples tengah: kawat di lipatan luar cover, kaki staples hanya muncul di spread paling tengah."
         }[finishing];
         sim.status.textContent = `Buku tertutup, cover depan dulu. Tarik sudut halaman atau pakai tombol untuk membuka. ${catatanJilid} Download Video merekam buku ini dibuka halaman demi halaman.` +
-          (blank ? ` Ditambah ${blank} halaman kosong sebelum cover belakang.` : "") +
+          (pisah ? " Mode pisah: dalam cover depan dan belakang kosong karena bahan cover beda dengan isi." : " Mode gabungan: urutan halaman seperti PDF asli, tanpa dalam cover kosong tambahan.") +
+          (blank ? ` Ditambah ${blank} blank isi di akhir isi, sebelum dalam cover belakang.` : "") +
           (ui.finish.value ? "" : " Finishing belum dipilih, simulasi sementara staples tengah.");
       } catch (e) {
         console.error(e);
